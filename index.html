@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>巨大金魚チキンレース</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700;900&display=swap">
+<style>
+:root{
+  --bg:#0f2c3b; --ink:#f2f7f4; --sub:#9fc0cc; --warm:#ffb454; --mint:#8fe3c8;
+  color-scheme: dark;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px);background:var(--bg);}
+body{
+  margin:0;height:100%;background:var(--bg);color:var(--ink);
+  font-family:"Zen Maru Gothic","Hiragino Maru Gothic ProN","Yu Gothic",sans-serif;
+  display:flex;justify-content:center;overflow:hidden;
+  -webkit-user-select:none;user-select:none;touch-action:none;-webkit-tap-highlight-color:transparent;
+}
+#stage{position:relative;width:100%;max-width:520px;height:100%;}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;}
+#hud{position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:flex-start;padding:14px 20px;pointer-events:none;}
+#hud .v{font-size:30px;font-weight:900;line-height:1.1;}
+#hud .l{font-size:13px;color:var(--sub);font-weight:500;}
+#hud .r{text-align:right;}
+#hud .v.small{font-size:22px;}
+#ctrl{position:absolute;left:16px;right:16px;bottom:16px;display:flex;gap:12px;}
+#ctrl[hidden]{display:none;}
+button{font:inherit;font-weight:900;border:0;cursor:pointer;touch-action:none;}
+button:focus-visible{outline:3px solid #fff;outline-offset:3px;}
+#feed{
+  flex:2;height:78px;border-radius:30px;background:var(--warm);color:#3a2410;font-size:21px;line-height:1.2;
+  box-shadow:0 5px 0 #c27d22;transition:transform .05s;
+}
+#feed small{display:block;font-size:12px;font-weight:500;opacity:.75;}
+#feed.on{transform:translateY(4px);box-shadow:0 1px 0 #c27d22;}
+#stop{
+  flex:1;height:78px;border-radius:30px;background:transparent;color:var(--mint);
+  border:3px solid var(--mint);font-size:17px;line-height:1.25;
+}
+#stop:active{background:rgba(143,227,200,.15);}
+#overlay{
+  position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;
+  padding:24px 28px;text-align:center;box-sizing:border-box;
+}
+#overlay[hidden]{display:none;}
+#overlay.start{justify-content:center;background:rgba(15,44,59,.94);}
+#overlay.end{justify-content:flex-end;background:linear-gradient(to bottom,rgba(15,44,59,0) 0,rgba(15,44,59,0) 52%,rgba(15,44,59,.97) 66%);padding-bottom:28px;}
+.title{font-size:34px;font-weight:900;letter-spacing:.03em;margin:10px 0 14px;line-height:1.25;}
+.desc{font-size:15px;line-height:1.8;color:var(--sub);margin:0 0 26px;max-width:330px;}
+.note{font-size:12px;color:var(--sub);margin:12px 0 0;}
+.cta{font-size:18px;color:#3a2410;background:var(--warm);border-radius:999px;padding:14px 38px;}
+.cta:active{transform:scale(.97);}
+.end h2{font-size:20px;font-weight:900;margin:0;}
+.end .big{font-size:50px;font-weight:900;line-height:1.15;margin:2px 0 4px;}
+.stats{display:flex;gap:24px;margin:4px 0 8px;}
+.stats div{font-size:20px;font-weight:900;line-height:1.2;}
+.stats span{display:block;font-size:11px;font-weight:500;color:var(--sub);}
+.msg{font-size:14px;color:var(--sub);margin:0 0 14px;}
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="cv" aria-label="金魚の水槽"></canvas>
+  <div id="hud" style="display:none">
+    <div><div class="v" id="hLen">4.0cm</div><div class="l" id="hName">金魚</div></div>
+    <div class="r"><div class="v small" id="hTotal">0.0cm</div><div class="l" id="hRound">合計 1/3匹目</div></div>
+  </div>
+  <div id="ctrl" hidden>
+    <button id="feed" aria-label="えさをあげる(長押しで連続)">えさをあげる<small>長押しでどんどん</small></button>
+    <button id="stop">ここで<br>やめる</button>
+  </div>
+  <div id="overlay" class="start"></div>
+</div>
+
+<script>
+(()=>{
+const cv=document.getElementById('cv'), cx=cv.getContext('2d');
+const stage=document.getElementById('stage'), overlay=document.getElementById('overlay');
+const hud=document.getElementById('hud'), ctrl=document.getElementById('ctrl');
+const hLen=document.getElementById('hLen'), hName=document.getElementById('hName'), hTotal=document.getElementById('hTotal'), hRound=document.getElementById('hRound');
+const feedBtn=document.getElementById('feed'), stopBtn=document.getElementById('stop');
+let W=0,H=0,dpr=1;
+function resize(){
+  const r=stage.getBoundingClientRect();
+  dpr=Math.min(window.devicePixelRatio||1,3);
+  W=r.width;H=r.height;
+  cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);
+  cx.setTransform(dpr,0,0,dpr,0,0);
+}
+new ResizeObserver(resize).observe(stage);resize();
+
+/* ---------- 設定 ---------- */
+const ROUNDS=3, START_L=4, GROW=0.45;
+const NAMES=[[0,'金魚'],[8,'丸々金魚'],[14,'コイの子'],[22,'コイ'],[32,'ナマズ級'],[45,'ピラルク級'],[60,'湖の主']];
+const nameOf=l=>{let n=NAMES[0][1];for(const [t,s] of NAMES)if(l>=t)n=s;return n;};
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const tNow=()=>performance.now()/1000;
+
+/* ---------- 音 ---------- */
+let ac=null,master=null;
+function tone(freq,t,dur,type,vol,attack,endFreq){
+  const o=ac.createOscillator(),g=ac.createGain();
+  o.type=type;o.frequency.setValueAtTime(freq,t);
+  if(endFreq)o.frequency.exponentialRampToValueAtTime(endFreq,t+dur);
+  g.gain.setValueAtTime(0.0001,t);
+  g.gain.linearRampToValueAtTime(vol,t+(attack||0.005));
+  g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+  o.connect(g);g.connect(master);o.start(t);o.stop(t+dur+0.05);
+}
+function sBlip(f){if(!ac)return;tone(f,ac.currentTime,0.11,'sine',0.14,0.004,f*1.7);}
+function sDrop(){if(!ac)return;tone(900,ac.currentTime,0.05,'sine',0.03,0.002,600);}
+function sCreak(f){if(!ac)return;const t=ac.currentTime;tone(120+f*40,t,0.32,'sawtooth',0.035,0.03,60);}
+function sBank(){if(!ac)return;[523.25,659.25,783.99,1046.5].forEach((f,k)=>{const t=ac.currentTime+k*0.08;tone(f,t,0.5,'triangle',0.16,0.005);tone(f*2,t,0.2,'sine',0.05,0.005);});}
+function sBoom(){
+  if(!ac)return;const t=ac.currentTime,len=Math.floor(ac.sampleRate*0.7);
+  const buf=ac.createBuffer(1,len,ac.sampleRate),d=buf.getChannelData(0);
+  for(let i=0;i<len;i++)d[i]=(Math.random()*2-1)*Math.pow(1-i/len,2);
+  const s=ac.createBufferSource();s.buffer=buf;
+  const g=ac.createGain();g.gain.value=0.55;
+  const f=ac.createBiquadFilter();f.type='lowpass';f.frequency.value=3000;
+  s.connect(f);f.connect(g);g.connect(master);s.start(t);
+  tone(80,t,0.4,'sine',0.4,0.003,40);
+}
+
+/* ---------- 状態 ---------- */
+let state='ready',round=0,total=0,results=[],L=START_L,limit=50,capVis=50;
+let pellets=[],bubbles=[],shards=[],drops=[],fx=[],cracks=[],fishFall=null;
+let fish={x:0,y:0,dir:1,ph:0,tx:0,ty:0,wt:0,sq:0,inited:false};
+let feeding=false,feedT=0,burstAt=0,bankAt=0,creakT=0,carded=false,burstRect=null;
+let tankW,tankH,tx,ty;
+
+function geo(){
+  tankW=Math.min(W*0.86,340,H*0.42/0.78);
+  tankH=tankW*0.78;tx=(W-tankW)/2;ty=H*0.2;
+}
+const getFill=()=>Math.max(0,(L-START_L)/(capVis-START_L));
+const visLen=()=>tankW*(0.1+0.8*Math.min(1.25,getFill()));
+const fishRY=()=>visLen()*0.2*(1+0.55*Math.min(1.2,getFill()));
+const waterTop=()=>ty+tankH*(0.13-0.09*clamp(getFill(),0,1.1));
+const sandTop=()=>ty+tankH*0.9;
+
+function makeCracks(){
+  cracks=[];
+  for(let k=0;k<4;k++){
+    const side=Math.floor(Math.random()*4);let x,y,a;
+    if(side===0){x=Math.random();y=0;a=Math.PI/2;}
+    else if(side===1){x=1;y=Math.random();a=Math.PI;}
+    else if(side===2){x=Math.random();y=1;a=-Math.PI/2;}
+    else{x=0;y=Math.random();a=0;}
+    const pts=[[x,y]];
+    for(let s=0;s<6;s++){a+=(Math.random()-.5)*1.1;const l=0.07+Math.random()*0.07;x+=Math.cos(a)*l;y+=Math.sin(a)*l;pts.push([x,y]);}
+    cracks.push(pts);
+  }
+}
+function updateHud(){
+  hLen.textContent=L.toFixed(1)+'cm';
+  hName.textContent=nameOf(L);
+  hTotal.textContent=total.toFixed(1)+'cm';
+  hRound.textContent='合計 '+Math.max(1,round)+'/'+ROUNDS+'匹目';
+}
+
+/* ---------- 流れ ---------- */
+function newRound(){
+  round++;
+  limit=36+Math.random()*36;
+  capVis=limit*(0.88+Math.random()*0.24);
+  L=START_L;pellets=[];shards=[];drops=[];fx=[];fishFall=null;feeding=false;carded=false;
+  makeCracks();
+  geo();
+  fish.x=tx+tankW/2;fish.y=ty+tankH*0.5;fish.tx=fish.x;fish.ty=fish.y;fish.wt=0;fish.sq=0;fish.inited=true;
+  state='feed';
+  overlay.hidden=true;hud.style.display='flex';ctrl.hidden=false;
+  updateHud();
+}
+function startGame(){
+  if(!ac){
+    ac=new (window.AudioContext||window.webkitAudioContext)();
+    master=ac.createGain();master.gain.value=0.9;
+    const comp=ac.createDynamicsCompressor();master.connect(comp);comp.connect(ac.destination);
+  }
+  ac.resume();
+  round=0;total=0;results=[];
+  newRound();
+}
+function dropPellet(){
+  if(state!=='feed'||pellets.length>=14)return;
+  pellets.push({x:tx+tankW*(0.2+Math.random()*0.6),y:ty-6,vy:80+Math.random()*30});
+  sDrop();
+}
+function eat(p){
+  const before=L;
+  L+=GROW*(0.8+Math.random()*0.4);
+  fish.sq=1;
+  const f=getFill();
+  sBlip(300+Math.min(1.2,f)*450);
+  for(let i=0;i<3;i++)bubbles.push({x:p.x,y:p.y,r:2+Math.random()*3,vy:-(40+Math.random()*40),vx:(Math.random()-.5)*20});
+  if(nameOf(before)!==nameOf(L))fx.push({t:tNow(),text:nameOf(L)+'!',x:W/2,y:ty+tankH*0.36,c:'#fff1b8'});
+  if(L>limit)doBurst();
+  else updateHud();
+}
+function stop(){
+  if(state!=='feed')return;
+  pellets=[];feeding=false;feedBtn.classList.remove('on');
+  state='bank';bankAt=tNow();carded=false;
+  results.push({L:L,burst:false});total+=L;
+  updateHud();sBank();
+  for(let i=0;i<14;i++){const a=Math.random()*Math.PI*2,s=60+Math.random()*120;
+    shards.push({kind:'spark',x:fish.x,y:fish.y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-40,t:tNow()});}
+  ctrl.hidden=true;
+}
+function doBurst(){
+  state='burst';burstAt=tNow();carded=false;feeding=false;feedBtn.classList.remove('on');
+  pellets=[];ctrl.hidden=true;
+  results.push({L:L,burst:true});
+  burstRect={x:tx,y:ty,w:tankW,h:tankH};
+  shards=[];drops=[];
+  const cxm=tx+tankW/2,cym=ty+tankH/2;
+  for(let i=0;i<46;i++){
+    const px=tx+Math.random()*tankW,py=ty+Math.random()*tankH;
+    shards.push({kind:'glass',x:px,y:py,vx:(px-cxm)*3+(Math.random()-.5)*80,vy:(py-cym)*2-Math.random()*220,rot:Math.random()*6,vr:(Math.random()-.5)*10,w:6+Math.random()*14,h:5+Math.random()*10});
+  }
+  for(let i=0;i<90;i++){
+    drops.push({x:tx+Math.random()*tankW,y:ty+tankH*(0.1+Math.random()*0.8),vx:(Math.random()-.5)*320,vy:-Math.random()*220,r:3+Math.random()*4});
+  }
+  fishFall={x:fish.x,y:fish.y,vy:-160,rot:0,vr:(Math.random()-.5)*3};
+  sBoom();updateHud();
+}
+
+/* ---------- カード ---------- */
+const FISH_SVG='<svg width="150" height="70" viewBox="0 0 150 70" aria-hidden="true"><path d="M20 35 Q4 12 6 6 Q30 14 38 32 Q30 54 6 64 Q4 58 20 35Z" fill="#ff7a33"/><ellipse cx="78" cy="35" rx="52" ry="28" fill="#ff9a4a"/><ellipse cx="82" cy="47" rx="40" ry="14" fill="#ffc489" opacity=".6"/><circle cx="108" cy="28" r="6" fill="#fff"/><circle cx="110" cy="28" r="3" fill="#2c3a55"/><path d="M66 8 Q86 -4 102 10" fill="#ff7a33"/></svg>';
+function showStart(){
+  overlay.className='start';overlay.hidden=false;hud.style.display='none';ctrl.hidden=true;
+  overlay.innerHTML=FISH_SVG+
+   '<div class="title">巨大金魚<br>チキンレース</div>'+
+   '<p class="desc">えさをあげるほど金魚は大きくなります。でも水槽の限界は、金魚ごとにバラバラ。パンパンになりすぎる前に「やめる」で記録しましょう。割れたらその金魚は0cm。3匹の合計で勝負です。</p>'+
+   '<button class="cta" id="go">えさをあげはじめる</button><p class="note">音が出ます</p>';
+  document.getElementById('go').onclick=startGame;
+}
+function showCard(kind){
+  overlay.className='end';overlay.hidden=false;
+  const r=results[results.length-1];
+  let h='';
+  if(kind==='bank'){
+    h='<h2>'+nameOf(r.L)+'!</h2><div class="big">'+r.L.toFixed(1)+'cm</div>'+
+      '<p class="msg">水槽の限界は '+limit.toFixed(1)+'cm でした。あと '+(limit-r.L).toFixed(1)+'cm 手前。</p>';
+  }else{
+    h='<h2>パンパンでパーン…</h2><div class="big">0cm</div>'+
+      '<p class="msg">限界は '+limit.toFixed(1)+'cm。'+r.L.toFixed(1)+'cm まで育ったところで割れました。</p>';
+  }
+  h+='<div class="stats"><div>'+total.toFixed(1)+'cm<span>ここまでの合計</span></div></div>';
+  h+='<button class="cta" id="next">'+(round<ROUNDS?'つぎの金魚へ':'結果を見る')+'</button>';
+  overlay.innerHTML=h;
+  document.getElementById('next').onclick=()=>{if(round<ROUNDS)newRound();else showFinal();};
+}
+function showFinal(){
+  overlay.className='end';overlay.hidden=false;hud.style.display='none';
+  const msg=total<40?'慎重派。水槽はとても平和です':total<90?'いい度胸。金魚もまんぞくそう':total<130?'チキンレースの達人':'水槽より肝が据わっています';
+  overlay.innerHTML='<h2>3匹ぜんぶ終了</h2><div class="big">'+total.toFixed(1)+'cm</div>'+
+    '<div class="stats">'+results.map((r,i)=>'<div>'+(r.burst?'パーン':r.L.toFixed(1))+'<span>'+(i+1)+'匹目</span></div>').join('')+'</div>'+
+    '<p class="msg">'+msg+'</p><button class="cta" id="again">もう一度あげる</button>';
+  document.getElementById('again').onclick=startGame;
+}
+
+/* ---------- 更新 ---------- */
+function fishUpdate(dt){
+  const Lv=visLen(),f=getFill();
+  let tgt=null,bd=1e9;
+  pellets.forEach(p=>{const d=Math.hypot(p.x-fish.x,p.y-fish.y);if(d<bd){bd=d;tgt=p;}});
+  let k;
+  if(tgt){fish.tx=tgt.x;fish.ty=tgt.y;k=1-Math.exp(-6*dt);}
+  else{
+    fish.wt-=dt;
+    if(fish.wt<=0){fish.wt=1.5+Math.random()*2;fish.tx=tx+tankW*(0.2+Math.random()*0.6);fish.ty=ty+tankH*(0.3+Math.random()*0.5);}
+    k=1-Math.exp(-1.1*dt);
+  }
+  const ox=fish.x,oy=fish.y;
+  fish.x+=(fish.tx-fish.x)*k;fish.y+=(fish.ty-fish.y)*k;
+  if(Math.abs(fish.tx-fish.x)>8)fish.dir=fish.tx>fish.x?1:-1;
+  const hx=Lv*0.48,ry=fishRY()+4;
+  if(hx*2>tankW-6)fish.x=tx+tankW/2;else fish.x=clamp(fish.x,tx+hx,tx+tankW-hx);
+  const yMin=waterTop()+ry,yMax=sandTop()-ry+Math.min(10,ty*0+tankH*0.04);
+  if(yMin>yMax)fish.y=(waterTop()+sandTop())/2;else fish.y=clamp(fish.y,yMin,yMax);
+  const sp=Math.hypot(fish.x-ox,fish.y-oy)/Math.max(dt,0.001);
+  fish.ph+=dt*(5+sp*0.03+f*2);
+  fish.sq=Math.max(0,fish.sq-dt*5);
+}
+function update(dt){
+  const now=tNow();
+  if(state==='feed'||state==='bank'||state==='ready'){
+    if(Math.random()<dt*1.6)bubbles.push({x:tx+tankW*(0.1+Math.random()*0.8),y:sandTop(),r:2+Math.random()*3,vy:-(30+Math.random()*30),vx:0});
+  }
+  bubbles=bubbles.filter(b=>{b.y+=b.vy*dt;b.x+=(b.vx||0)*dt+Math.sin(b.y*0.05)*0.3;return b.y>waterTop()&&b.r>0;});
+  if(state==='ready'&&!fish.inited){fish.x=tx+tankW/2;fish.y=ty+tankH*0.5;fish.inited=true;}
+  if(state==='feed'){
+    if(feeding){feedT-=dt;while(feedT<=0){dropPellet();feedT+=0.14;}}
+    const sT=sandTop();
+    pellets.forEach(p=>{p.y+=p.vy*dt;if(p.y>sT-3){p.y=sT-3;p.vy=0;}});
+    fishUpdate(dt);
+    const rx=visLen()*0.34,ry=fishRY();
+    for(let i=pellets.length-1;i>=0;i--){
+      const p=pellets[i];
+      const dx=(p.x-fish.x)/(rx*1.15),dy=(p.y-fish.y)/(ry*1.15+3);
+      const mx=fish.x+fish.dir*rx,md=Math.hypot(p.x-mx,p.y-fish.y);
+      if(dx*dx+dy*dy<1||md<Math.max(12,ry*0.8)){
+        pellets.splice(i,1);eat(p);
+        if(state!=='feed')break;
+      }
+    }
+    const f=getFill();
+    if(f>0.78){creakT-=dt;if(creakT<=0){sCreak(f);creakT=Math.max(0.35,1.3-f*0.9)+Math.random()*0.4;}}
+    if(f>1&&Math.random()<dt*9){const side=Math.random()<.5?tx:tx+tankW;drops.push({x:side,y:ty+tankH*0.05,vx:(side===tx?-1:1)*(20+Math.random()*30),vy:0,r:2.5+Math.random()*2,over:true});}
+  }
+  if(state==='bank'){
+    fishUpdate(dt);
+    if(!carded&&now-bankAt>1.0){carded=true;showCard('bank');}
+  }
+  if(state==='burst'){
+    if(!carded&&now-burstAt>1.8){carded=true;showCard('burst');}
+    if(fishFall){fishFall.vy+=700*dt;fishFall.y+=fishFall.vy*dt;fishFall.rot+=fishFall.vr*dt;}
+  }
+  shards.forEach(s=>{
+    if(s.kind==='glass'){s.vy+=900*dt;s.x+=s.vx*dt;s.y+=s.vy*dt;s.rot+=s.vr*dt;}
+    else{s.vy+=300*dt;s.x+=s.vx*dt;s.y+=s.vy*dt;}
+  });
+  shards=shards.filter(s=>s.kind==='glass'?s.y<H+40:now-s.t<0.8);
+  drops.forEach(d=>{d.vy+=900*dt;d.x+=d.vx*dt;d.y+=d.vy*dt;});
+  drops=drops.filter(d=>d.y<H+20);
+  fx=fx.filter(e=>now-e.t<1.2);
+}
+
+/* ---------- 描画 ---------- */
+function rr(x,y,w,h,r){
+  cx.beginPath();cx.moveTo(x+r,y);cx.arcTo(x+w,y,x+w,y+h,r);cx.arcTo(x+w,y+h,x,y+h,r);cx.arcTo(x,y+h,x,y,r);cx.arcTo(x,y,x+w,y,r);cx.closePath();
+}
+function drawFish(x,y,Lv,dir,f,sq,ph,rot){
+  const rx=Lv*0.34,ry=Lv*0.2*(1+0.55*Math.min(1.2,f));
+  cx.save();cx.translate(x,y);if(rot)cx.rotate(rot);
+  cx.scale(dir*(1+0.1*sq),(1-0.08*sq));
+  const sw=Math.sin(ph);
+  // 尾
+  cx.save();cx.translate(-rx*0.85,0);cx.rotate(sw*0.22);
+  cx.beginPath();cx.moveTo(0,0);
+  cx.quadraticCurveTo(-Lv*0.14,-ry*1.3,-Lv*0.3,-ry*1.15);
+  cx.quadraticCurveTo(-Lv*0.2,0,-Lv*0.3,ry*1.15);
+  cx.quadraticCurveTo(-Lv*0.14,ry*1.3,0,0);
+  cx.fillStyle='rgba(255,122,51,.92)';cx.fill();cx.restore();
+  // 背びれ
+  cx.beginPath();cx.moveTo(-rx*0.35,-ry*0.85);cx.quadraticCurveTo(0,-ry*1.8,rx*0.45,-ry*0.82);
+  cx.fillStyle='rgba(255,122,51,.9)';cx.fill();
+  // 体
+  const g=cx.createLinearGradient(0,-ry,0,ry);g.addColorStop(0,'#ffa352');g.addColorStop(1,'#ff7a2e');
+  cx.beginPath();cx.ellipse(0,0,rx,ry,0,0,7);cx.fillStyle=g;cx.fill();
+  cx.beginPath();cx.ellipse(0,ry*0.3,rx*0.82,ry*0.55,0,0,7);cx.fillStyle='rgba(255,208,150,.55)';cx.fill();
+  cx.strokeStyle='rgba(190,70,20,.25)';cx.lineWidth=Math.max(1,Lv*0.008);
+  for(let i=0;i<3;i++){cx.beginPath();cx.arc(-rx*0.2+i*rx*0.28,-ry*0.05,ry*0.4,-1.2,1.2);cx.stroke();}
+  // 胸びれ
+  cx.save();cx.translate(rx*0.05,ry*0.35);cx.rotate(0.5+sw*0.25);
+  cx.beginPath();cx.ellipse(-rx*0.12,0,rx*0.22,ry*0.2,0,0,7);cx.fillStyle='rgba(255,122,51,.9)';cx.fill();cx.restore();
+  // ほっぺ
+  if(f>0.5){cx.beginPath();cx.ellipse(rx*0.45,ry*0.3,Lv*0.04,Lv*0.028,0,0,7);cx.fillStyle='rgba(255,90,110,'+Math.min(0.6,(f-0.5)*1.2)+')';cx.fill();}
+  // 目
+  const ex=rx*0.62,ey=-ry*0.25,er=Math.max(2.5,Lv*0.04);
+  if(f>0.92){
+    cx.strokeStyle='#2c3a55';cx.lineWidth=Math.max(2,Lv*0.014);cx.lineCap='round';
+    cx.beginPath();cx.moveTo(ex-er,ey-er);cx.lineTo(ex+er*0.6,ey);cx.lineTo(ex-er,ey+er);cx.stroke();
+  }else{
+    cx.beginPath();cx.arc(ex,ey,er,0,7);cx.fillStyle='#fff';cx.fill();
+    cx.beginPath();cx.arc(ex+er*0.2,ey,er*0.55,0,7);cx.fillStyle='#2c3a55';cx.fill();
+  }
+  // 口
+  cx.beginPath();cx.arc(rx*0.97,ry*0.08,Math.max(2,Lv*0.018),0,Math.PI);cx.strokeStyle='#b8461a';cx.lineWidth=Math.max(1.5,Lv*0.008);cx.stroke();
+  // 汗
+  if(f>0.85){cx.beginPath();cx.ellipse(rx*0.3,-ry*1.02,Lv*0.014,Lv*0.024,0,0,7);cx.fillStyle='rgba(180,230,255,.9)';cx.fill();}
+  cx.restore();
+}
+function drawTank(now,tm){
+  const f=getFill();
+  // ライト
+  const lx=tx-6,lw=tankW+12,ly=ty-30;
+  const gg=cx.createRadialGradient(W/2,ly+8,4,W/2,ly+8,tankW*0.75);
+  gg.addColorStop(0,'rgba(255,241,184,.4)');gg.addColorStop(1,'rgba(255,241,184,0)');
+  cx.fillStyle=gg;cx.fillRect(0,ly-90,W,280);
+  rr(lx,ly,lw,16,8);cx.fillStyle='#fff1b8';cx.fill();
+  cx.fillStyle='rgba(255,255,255,.7)';cx.fillRect(lx+10,ly+4,lw-20,4);
+  // 台
+  rr(tx-12,ty+tankH,tankW+24,14,5);cx.fillStyle='#3b2c22';cx.fill();
+  // 揺れ
+  let sx=0,sy=0;
+  if(state==='feed'&&f>0.88){const m=(f-0.88)*14;sx=(Math.random()-.5)*m;sy=(Math.random()-.5)*m;}
+  cx.save();cx.translate(sx,sy);
+  cx.save();rr(tx,ty,tankW,tankH,10);cx.clip();
+  cx.fillStyle='rgba(255,255,255,.04)';cx.fillRect(tx,ty,tankW,tankH);
+  const wt=waterTop();
+  const wg=cx.createLinearGradient(0,wt,0,ty+tankH);wg.addColorStop(0,'#2d93b8');wg.addColorStop(1,'#0e4a68');
+  cx.fillStyle=wg;
+  cx.beginPath();cx.moveTo(tx,wt);
+  for(let x=0;x<=tankW;x+=8)cx.lineTo(tx+x,wt+Math.sin(x*0.05+tm*2)*2);
+  cx.lineTo(tx+tankW,ty+tankH);cx.lineTo(tx,ty+tankH);cx.closePath();cx.fill();
+  // 光の筋
+  cx.fillStyle='rgba(255,241,184,.07)';
+  [[.2,.35],[.5,.65],[.7,.95]].forEach(([a,b])=>{cx.beginPath();cx.moveTo(tx+tankW*a,wt);cx.lineTo(tx+tankW*b,wt);cx.lineTo(tx+tankW*(b+0.12),ty+tankH);cx.lineTo(tx+tankW*(a-0.1),ty+tankH);cx.closePath();cx.fill();});
+  // 砂・水草
+  const sT=sandTop();
+  [[.1,.34],[.86,.4],[.93,.28]].forEach(([fx0,hh],i)=>{
+    cx.strokeStyle=i===1?'#2f9a6a':'#3fae7a';cx.lineWidth=6;cx.lineCap='round';
+    cx.beginPath();const bx=tx+tankW*fx0;cx.moveTo(bx,sT+4);
+    for(let s=1;s<=8;s++){cx.lineTo(bx+Math.sin(tm*1.5+s*0.6+i)*(2+s*1.2),sT+4-(tankH*hh)*s/8);}
+    cx.stroke();
+  });
+  cx.fillStyle='#c9b07a';cx.fillRect(tx,sT,tankW,tankH*0.1);
+  cx.fillStyle='#b39a63';
+  for(let i=0;i<14;i++){cx.beginPath();cx.arc(tx+tankW*((i*0.137+0.05)%1),sT+tankH*(0.02+((i*37)%7)*0.012),2.5+(i%3),0,7);cx.fill();}
+  // えさ
+  pellets.forEach(p=>{cx.beginPath();cx.arc(p.x,p.y,4.5,0,7);cx.fillStyle='#b9824a';cx.fill();cx.beginPath();cx.arc(p.x-1.2,p.y-1.2,1.5,0,7);cx.fillStyle='#e8c08a';cx.fill();});
+  // 金魚
+  const showFish=state!=='burst';
+  if(showFish)drawFish(fish.x,fish.y,visLen(),fish.dir,f,fish.sq,fish.ph,0);
+  // あわ
+  bubbles.forEach(b=>{cx.beginPath();cx.arc(b.x,b.y,b.r,0,7);cx.strokeStyle='rgba(255,255,255,.55)';cx.lineWidth=1.2;cx.stroke();});
+  // 水面の盛り上がり
+  cx.restore();
+  // ガラス
+  rr(tx,ty,tankW,tankH,10);cx.strokeStyle='rgba(220,245,255,.55)';cx.lineWidth=4;cx.stroke();
+  cx.beginPath();cx.moveTo(tx+14,ty+14);cx.lineTo(tx+14,ty+tankH*0.45);cx.strokeStyle='rgba(255,255,255,.22)';cx.lineWidth=5;cx.lineCap='round';cx.stroke();
+  // ひび
+  cracks.forEach((pts,k)=>{
+    const cf=clamp((f-(0.7+0.06*k))/0.14,0,1);if(cf<=0)return;
+    const upto=cf*(pts.length-1);
+    cx.beginPath();cx.moveTo(tx+pts[0][0]*tankW,ty+pts[0][1]*tankH);
+    for(let i=1;i<pts.length;i++){
+      if(i<=Math.floor(upto))cx.lineTo(tx+pts[i][0]*tankW,ty+pts[i][1]*tankH);
+      else{const q=upto-Math.floor(upto),a=pts[i-1],b=pts[i];cx.lineTo(tx+(a[0]+(b[0]-a[0])*q)*tankW,ty+(a[1]+(b[1]-a[1])*q)*tankH);break;}
+    }
+    cx.lineJoin='round';cx.strokeStyle='rgba(20,40,60,.55)';cx.lineWidth=3;cx.stroke();
+    cx.strokeStyle='rgba(255,255,255,.9)';cx.lineWidth=1.4;cx.stroke();
+  });
+  cx.restore();
+}
+function drawBurst(now){
+  const age=now-burstAt;
+  // 水の塊
+  if(age<0.8&&burstRect){
+    cx.save();cx.globalAlpha=Math.max(0,1-age*1.3);
+    cx.fillStyle='#2d93b8';
+    cx.fillRect(burstRect.x,burstRect.y+tankH*0.1+500*age*age,burstRect.w,burstRect.h*0.9);cx.restore();
+  }
+  drops.forEach(d=>{cx.beginPath();cx.arc(d.x,d.y,d.r,0,7);cx.fillStyle='rgba(79,180,216,.85)';cx.fill();});
+  shards.forEach(s=>{
+    if(s.kind!=='glass')return;
+    cx.save();cx.translate(s.x,s.y);cx.rotate(s.rot);
+    cx.fillStyle='rgba(210,240,255,.5)';cx.fillRect(-s.w/2,-s.h/2,s.w,s.h);
+    cx.strokeStyle='rgba(255,255,255,.8)';cx.lineWidth=1;cx.strokeRect(-s.w/2,-s.h/2,s.w,s.h);cx.restore();
+  });
+  if(fishFall)drawFish(fishFall.x,fishFall.y,visLen(),fish.dir,1.1,0,age*14,fishFall.rot);
+  // パーン
+  const pop=Math.min(1,age/0.15),sc=1+(1-pop)*0.8+Math.sin(age*30)*0.02*(age<0.5?1:0);
+  cx.save();cx.translate(W/2,ty+tankH*0.4);cx.scale(sc,sc);cx.textAlign='center';cx.textBaseline='middle';
+  cx.globalAlpha=age<1.4?1:Math.max(0,1-(age-1.4)*2.5);
+  cx.font='900 72px "Zen Maru Gothic",sans-serif';
+  cx.lineWidth=10;cx.strokeStyle='#0f2c3b';cx.lineJoin='round';cx.strokeText('パーン!',0,0);
+  cx.fillStyle='#fff1b8';cx.fillText('パーン!',0,0);cx.restore();
+}
+let last=performance.now();
+function loop(tmMs){
+  const dt=Math.min(0.05,(tmMs-last)/1000);last=tmMs;
+  geo();update(dt);draw();
+  requestAnimationFrame(loop);
+}
+function draw(){
+  const now=tNow(),tm=now;
+  cx.clearRect(0,0,W,H);
+  const bg=cx.createLinearGradient(0,0,0,H);bg.addColorStop(0,'#0f2c3b');bg.addColorStop(1,'#0a1d29');
+  cx.fillStyle=bg;cx.fillRect(0,0,W,H);
+  if(state==='burst')drawBurst(now);else drawTank(now,tm);
+  // 火花(ストップ時)
+  shards.forEach(s=>{
+    if(s.kind!=='spark')return;
+    const a=(now-s.t)/0.8;cx.save();cx.globalAlpha=Math.max(0,1-a);
+    cx.beginPath();cx.arc(s.x,s.y,3.5*(1-a*0.5),0,7);cx.fillStyle='#fff1b8';cx.fill();cx.restore();
+  });
+  // 水あふれ
+  if(state!=='burst')drops.forEach(d=>{cx.beginPath();cx.arc(d.x,d.y,d.r,0,7);cx.fillStyle='rgba(79,180,216,.85)';cx.fill();});
+  // 浮き文字
+  fx.forEach(e=>{
+    const a=now-e.t;cx.save();cx.globalAlpha=Math.max(0,1-a/1.2);cx.textAlign='center';
+    cx.font='900 26px "Zen Maru Gothic",sans-serif';cx.lineWidth=5;cx.strokeStyle='#0f2c3b';cx.lineJoin='round';
+    cx.strokeText(e.text,e.x,e.y-a*34);cx.fillStyle=e.c;cx.fillText(e.text,e.x,e.y-a*34);cx.restore();
+  });
+  // ストップ時の文字
+  if(state==='bank'){
+    const a=now-bankAt;cx.save();cx.textAlign='center';cx.globalAlpha=Math.min(1,a*4);
+    cx.font='900 40px "Zen Maru Gothic",sans-serif';cx.lineWidth=7;cx.strokeStyle='#0f2c3b';cx.lineJoin='round';
+    cx.strokeText('ストップ!',W/2,ty+tankH*0.3);cx.fillStyle='#8fe3c8';cx.fillText('ストップ!',W/2,ty+tankH*0.3);cx.restore();
+  }
+  if(state==='feed'&&L<=START_L+0.01){
+    cx.save();cx.textAlign='center';cx.fillStyle='rgba(159,192,204,.8)';cx.font='500 13px "Zen Maru Gothic",sans-serif';
+    cx.fillText('限界は金魚ごとにバラバラ。ようすを見ながら',W/2,ty+tankH+44);cx.restore();
+  }
+}
+
+/* ---------- 入力 ---------- */
+function feedOn(){if(state!=='feed')return;if(!feeding){feeding=true;feedT=0.14;dropPellet();}feedBtn.classList.add('on');}
+function feedOff(){feeding=false;feedBtn.classList.remove('on');}
+feedBtn.addEventListener('pointerdown',e=>{e.preventDefault();try{feedBtn.setPointerCapture(e.pointerId);}catch(_){}feedOn();});
+['pointerup','pointercancel','lostpointercapture'].forEach(ev=>feedBtn.addEventListener(ev,feedOff));
+feedBtn.addEventListener('contextmenu',e=>e.preventDefault());
+stopBtn.addEventListener('click',stop);
+window.addEventListener('keydown',e=>{
+  if(e.code==='Space'&&state==='feed'){e.preventDefault();if(!e.repeat)feedOn();}
+  else if(e.code==='Enter'&&state==='feed'){e.preventDefault();stop();}
+});
+window.addEventListener('keyup',e=>{if(e.code==='Space')feedOff();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)feedOff();});
+
+showStart();
+requestAnimationFrame(t=>{last=t;loop(t);});
+})();
+</script>
+</body>
+</html>
